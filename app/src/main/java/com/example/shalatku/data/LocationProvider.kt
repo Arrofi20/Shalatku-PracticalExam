@@ -12,6 +12,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import com.google.android.gms.location.LocationServices
 import java.util.Locale
+import android.location.Geocoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 // Seam for testability: ShalatkuViewModel depends on this interface, not the concrete
 // Play-Services-backed class, so unit tests can substitute a plain in-memory fake.
@@ -67,7 +72,25 @@ class LocationProvider(private val context: Context) : LocationSource {
     override suspend fun getLastLocation(): Pair<Double, Double>? {
         // TODO(Exam Task 4): replace this stub with a real fused-location-provider
         // fetch (see the class doc comment above for the APIs you'll need).
-        return FALLBACK_LOCATION
+        val client = LocationServices.getFusedLocationProviderClient(context)
+        return suspendCancellableCoroutine { cont ->
+            client.lastLocation
+                .addOnSuccessListener { location ->
+                    if (cont.isActive) {
+                        cont.resume(location?.let { it.latitude to it.longitude })
+                    }
+                }
+                .addOnFailureListener {
+                    if (cont.isActive) {
+                        cont.resume(null)
+                    }
+                }
+                .addOnCanceledListener {
+                    if (cont.isActive) {
+                        cont.resume(null)
+                    }
+                }
+        }
     }
 
     /**
@@ -78,7 +101,26 @@ class LocationProvider(private val context: Context) : LocationSource {
     override suspend fun getLocationName(lat: Double, lon: Double): String {
         // TODO(Exam Task 4): replace this stub with a real android.location.Geocoder
         // lookup (see the class doc comment above).
-        return String.format(Locale.US, "%.3f, %.3f", lat, lon)
+        return withContext(Dispatchers.IO) {
+            try {
+                val geocoder = Geocoder(context, Locale.getDefault())
+
+                @Suppress("DEPRECATION")
+                val address = geocoder.getFromLocation(lat, lon, 1)?.firstOrNull()
+                if (address != null) {
+                    listOfNotNull(
+                        address.subAdminArea ?: address.locality,
+                        address.countryName
+                    ).joinToString(", ").ifBlank {
+                        String.format(Locale.US, "%.3f, %.3f", lat, lon)
+                    }
+                } else {
+                    String.format(Locale.US, "%.3f, %.3f", lat, lon)
+                }
+            } catch (_: Exception) {
+                String.format(Locale.US, "%.3f, %.3f", lat, lon)
+            }
+        }
     }
 
     companion object {
